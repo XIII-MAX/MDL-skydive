@@ -95,6 +95,14 @@ def test_a_complete_package_passes():
     assert paths["fPy"] == "brain\\python\\python.exe" and paths["fLaunch"] == "freefall.cmd"
 
 
+@pytest.mark.parametrize("name", ["filter.SYS", "setup~1.inf|setup file.InF", "filter.SYS|filter.bin"])
+def test_driver_filenames_are_rejected_even_outside_the_app_folder(name):
+    t = good()
+    t["Component"].append({"Component": "outside", "Directory_": "TARGETDIR"})
+    t["File"].append({"File": "unexpected", "Component_": "outside", "FileName": name})
+    assert any(".sys or .inf" in p and name in p for p in check_msi.problems(t))
+
+
 def test_the_v020_package_fails_on_every_missing_piece():
     found = "\n".join(check_msi.problems(v020()))
     for needle in (

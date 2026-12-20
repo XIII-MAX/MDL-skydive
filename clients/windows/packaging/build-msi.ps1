@@ -310,6 +310,8 @@ try {
   Pop-Location
 }
 
+& $HostPython -I (Join-Path $Root "scripts\ci\check_msi.py") tables $Msi
+if ($LASTEXITCODE -ne 0) { throw "the built MSI failed validation (see above)" }
 $Hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $Msi).Hash
 Write-Host "built $Msi"
 Write-Host "sha256 $Hash"

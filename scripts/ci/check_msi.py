@@ -13,6 +13,7 @@ clean Windows does not have.
 what the sources say. It fails unless the package has:
   - the launchers, the client, the brain's python.exe and LICENSE.txt, at
     their paths under the install folder;
+  - no .sys or .inf entries in the MSI File table;
   - the Start menu entry "Freefall" running freefall.cmd;
   - bin\\ added to PATH;
   - the setup pages (license, progress, a last page naming the folder);
@@ -192,6 +193,12 @@ def install_paths(tables: dict[str, Table]) -> dict[str, str]:
 
 def problems(tables: dict[str, Table]) -> list[str]:
     out = []
+    # Inspect every destination, including files outside INSTALLFOLDER.
+    # MSI can specify both a short and a long installation name.
+    for row in tables.get("File", []):
+        name = row["FileName"]
+        if any(alias.lower().endswith((".sys", ".inf")) for alias in name.split("|")):
+            out.append(f"File table: unexpected .sys or .inf in the desktop package: {name}")
     paths = install_paths(tables)
     shipped = {p.lower(): key for key, p in paths.items()}
     for want in REQUIRED_FILES:
