@@ -10,10 +10,14 @@ check all of that and remove it (check-msi.ps1). These tests read the files;
 the MSI is built and installed on Windows in CI.
 """
 
+import io
+import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import venv
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -158,7 +162,8 @@ def test_no_new_program_ships_for_the_start_menu():
     # The only program the build copies in is the client; cmd.exe runs the launchers.
     copied = re.findall(r"Copy-Item -LiteralPath \(Join-Path [^)]*\"([^\"]+\.exe)\"\)", SCRIPT)
     assert copied == ["clients\\target\\release\\freefall-windows.exe"]
-    assert 'foreach ($Launcher in @("freefall.cmd", "freefall-brain.cmd", "bin\\freefall-brain.cmd"))' in SCRIPT
+    for name in ("freefall.cmd", "freefall-brain.cmd", "bin\\freefall-brain.cmd", "bin\\freefall.cmd"):
+        assert f'"{name}"' in SCRIPT.split("foreach ($Launcher in @(")[1].split("))")[0]
     assert '($Text -replace "`r?`n", "`r`n")' in SCRIPT, "launchers are written with CRLF"
 
 
@@ -184,7 +189,7 @@ def test_freefall_brain_cmd_works_by_name_from_path():
         '"bin\\freefall-brain.cmd"',
         '[Environment]::GetEnvironmentVariable("Path", "Machine")',
         "& where.exe $Name",
-        '@("freefall-brain.cmd", "freefall-windows.exe")',
+        '@("freefall.cmd", "freefall-brain.cmd", "freefall-windows.exe")',
         'cmd.exe /d /c "freefall-brain.cmd --help"',
         "$env:Path = $OldPath",
         # Public #1131: bin\ is on the machine PATH and gone after uninstall;
@@ -217,9 +222,7 @@ def test_the_launcher_starts_the_brain_once_and_runs_tasks_in_dry_run():
     notice = START.index("It does not click or type yet.")
     assert notice < START.index('"%CLIENT%"') and "plans each task and shows what it would do" in START
     assert 'start "Freefall brain" /min "%HERE%freefall-brain.cmd" --only-named-hosted' in body
-    # A typed task stays text: delayed expansion, quotes dropped, one argument.
-    assert "setlocal EnableDelayedExpansion" in body and 'set "TASK=!TASK:"=!"' in body
-    assert '"!CLIENT!" --text "!TASK!"' in body
+    assert '"%PYTHON%" -I -B -m freefall.windows_prompt "%CLIENT%"' in body
     assert "--mode" not in body, "the Start menu entry runs in the client's default mode, dry-run"
 
 
@@ -236,6 +239,59 @@ exit /b %c%
 """
 
 
+def test_prompt_sends_each_nonblank_line_as_one_native_argument(monkeypatch, tmp_path):
+    from freefall import windows_prompt
+
+    tasks = ['打开 "C:\\Program Files\\示例\\"', "a & b ! % | ^ < > " + "x" * 2048 + "\\\\"]
+    monkeypatch.setattr(sys, "stdin", io.StringIO('   \n""\n' + "\n".join(tasks) + "\n"))
+    output = tmp_path / "arguments.jsonl"
+    probe = tmp_path / "record.py"
+    probe.write_text(
+        "import json, sys\nfrom pathlib import Path\n"
+        "with Path(sys.argv[1]).open('a', encoding='utf-8') as f:\n"
+        "    print(json.dumps(sys.argv[2:]), file=f)\n",
+        encoding="utf-8",
+    )
+    run = subprocess.run
+
+    def run_probe(argv, **kwargs):
+        assert argv[0] == "native-client"
+        return run([sys.executable, probe, output, *argv[1:]], **kwargs)
+
+    monkeypatch.setattr(windows_prompt.subprocess, "run", run_probe)
+    assert windows_prompt.main("native-client") == 0
+    assert [json.loads(line) for line in output.read_text().splitlines()] == [["--text", task] for task in tasks]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="runs the installed entry points in cmd.exe")
+def test_cli_launchers_pass_arguments_and_exit_status_without_starting_a_brain(tmp_path):
+    install = tmp_path / "Free fall (x64) & co"
+    brain = install / "brain"
+    venv.EnvBuilder().create(brain)
+    (brain / "Scripts").rename(brain / "python")
+    package = brain / "Lib/site-packages/freefall"
+    package.mkdir()
+    (package / "__init__.py").touch()
+    (package / "cli.py").write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\nsys.exit(7)\n")
+    (install / "bin").mkdir()
+    for name in ("freefall.cmd", "bin/freefall.cmd"):
+        shutil.copyfile(PKG / name, install / name)
+    args = ["run", "--provider", "fake:demo", "--decider", "local", "--text", "hello & goodbye"]
+    env = {**os.environ, "PATH": str(install / "bin") + os.pathsep + os.environ["PATH"]}
+    for entry in ("freefall", str(install / "freefall.cmd")):
+        done = subprocess.run(
+            ["cmd.exe", "/d", "/c", "call", entry, *args],
+            cwd=tmp_path,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        assert done.returncode == 7, (done.stdout, done.stderr)
+        assert json.loads(done.stdout) == args
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="runs the launcher in cmd.exe")
 def test_the_launcher_stops_when_the_client_fails_and_never_says_ready(tmp_path):
     """A missing client, exit 2 or a negative code (Windows could not load or
@@ -247,7 +303,10 @@ def test_the_launcher_stops_when_the_client_fails_and_never_says_ready(tmp_path)
     script = START.replace(r"bin\freefall-windows.exe", r"bin\freefall-windows.cmd")
     script = script.replace('"%CLIENT%" --fake', 'call "%CLIENT%" --fake')
     script = script.replace('start "Freefall brain" /min "%HERE%', 'call "%HERE%')
-    script = script.replace('set /p "TASK=What should Freefall do? "', "echo TASK-PROMPT& exit /b 0")
+    script = script.replace(
+        'if not exist "%PYTHON%" goto no_python\n"%PYTHON%" -I -B -m freefall.windows_prompt "%CLIENT%"',
+        "echo TASK-PROMPT& exit /b 0",
+    )
     # The owner token comes from the bundled Python; the stand-in prints a fixed one.
     token_call = 'call "%MISSING%" -I -B -c "import secrets; print(secrets.token_hex(32))"'
     assert token_call in script

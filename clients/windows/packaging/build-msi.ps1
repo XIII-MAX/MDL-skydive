@@ -56,13 +56,15 @@ Write-Host "1/4 client (release)"
 # start there. The CI runners have it installed, so only the import check
 # below catches that.
 $CargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME ".cargo" }
-$PreviousRustFlags = $env:RUSTFLAGS
+$PreviousEncodedFlags = $env:CARGO_ENCODED_RUSTFLAGS
 try {
-  $env:RUSTFLAGS = "-C target-feature=+crt-static --remap-path-prefix=$Root=freefall --remap-path-prefix=$CargoHome=cargo"
+  # Cargo splits RUSTFLAGS at spaces, even inside a Windows directory name.
+  $env:CARGO_ENCODED_RUSTFLAGS = @("-C", "target-feature=+crt-static",
+    "--remap-path-prefix=$Root=freefall", "--remap-path-prefix=$CargoHome=cargo") -join [char]31
   cargo build --locked --release --manifest-path (Join-Path $Root "clients\Cargo.toml") -p freefall-windows --bin freefall-windows
   if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 } finally {
-  $env:RUSTFLAGS = $PreviousRustFlags
+  $env:CARGO_ENCODED_RUSTFLAGS = $PreviousEncodedFlags
 }
 Copy-Item -LiteralPath (Join-Path $Root "clients\target\release\freefall-windows.exe") -Destination (Join-Path $Stage "bin")
 & $HostPython -I (Join-Path $Root "scripts\ci\check_msi.py") imports (Join-Path $Stage "bin\freefall-windows.exe")
@@ -239,7 +241,7 @@ if ($LASTEXITCODE -ne 0) { throw "pywin32 as pruned does not import" }
 # new program ships. Written with CRLF line ends: cmd can miss a `goto` label
 # in a file with LF only, whatever the checkout's line ends are.
 function Test-Ascii([string] $Text) { -not @($Text.ToCharArray() | Where-Object { [int] $_ -gt 127 }) }
-foreach ($Launcher in @("freefall.cmd", "freefall-brain.cmd", "bin\freefall-brain.cmd")) {
+foreach ($Launcher in @("freefall.cmd", "freefall-brain.cmd", "bin\freefall-brain.cmd", "bin\freefall.cmd")) {
   $Text = [IO.File]::ReadAllText((Join-Path $Here $Launcher))
   if (-not (Test-Ascii $Text)) { throw "$Launcher must be ASCII" }
   [IO.File]::WriteAllText((Join-Path $Stage $Launcher), ($Text -replace "`r?`n", "`r`n"), [Text.Encoding]::ASCII)

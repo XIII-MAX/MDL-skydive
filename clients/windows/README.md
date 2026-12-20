@@ -1,5 +1,35 @@
 # Freefall for Windows
 
+## Running the Windows fork
+
+After installing an MSI built from the `windows-support` branch, open a new
+PowerShell window. The bundled CLI is on PATH:
+
+```powershell
+freefall --help
+freefall doctor
+freefall run --provider fake:demo --decider local --text "hi"
+```
+
+The last command uses the local scripted model and the current desktop for a
+dry run. The Start menu shortcut opens the interactive native client. Type
+one task per line. Quotes, backslashes and spaces in paths are preserved.
+Press Ctrl+Z followed by Enter at an empty prompt to end input. Close the
+separate brain window when you are finished.
+
+To build the x64 MSI from this checkout, use PowerShell with the MSVC Rust
+toolchain, Visual Studio C++ build tools, the .NET SDK and a full x64 Python
+3.13 installation:
+
+```powershell
+$buildPython = py -3.13 -c "import sys; print(sys.executable)"
+.\clients\windows\packaging\build-msi.ps1 -HostPython $buildPython
+```
+
+The installer is written to `clients\windows\packaging\out`.
+
+## Native client
+
 The Windows client: the shared Rust core (`../core`) plus real Windows
 backends. One binary, `freefall-windows`, talks to the brain over the loopback
 WebSocket like the macOS app does.

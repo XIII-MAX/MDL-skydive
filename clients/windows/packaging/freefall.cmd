@@ -5,8 +5,12 @@ rem Windows client in its default mode, dry-run: nothing is clicked or typed.
 rem No program of its own: cmd.exe runs this, and the brain runs through
 rem freefall-brain.cmd (python.exe -I -B).
 setlocal EnableExtensions DisableDelayedExpansion
-title Freefall
 set "HERE=%~dp0"
+set "PYTHON=%HERE%brain\python\python.exe"
+rem An ERRORLEVEL variable in the environment would hide the real exit code.
+set "ERRORLEVEL="
+if not "%~1"=="" goto cli
+title Freefall
 set "CLIENT=%HERE%bin\freefall-windows.exe"
 
 echo Windows preview: Freefall plans each task and shows what it would do.
@@ -18,8 +22,6 @@ rem input hooks and captures nothing from the screen; without --text it only
 rem connects, and exits 0 when the brain answers and 1 when none does. Any
 rem other code (2, 4 and up, or negative when Windows cannot load or stops the
 rem client) means the client itself failed: stop and say so, never "ready".
-rem An ERRORLEVEL variable in the environment would hide the real code.
-set "ERRORLEVEL="
 rem The owner token of the brain this launcher starts (below). One left in
 rem the environment from elsewhere would make the client refuse every brain.
 set "FREEFALL_OWNER_TOKEN="
@@ -98,15 +100,15 @@ echo Freefall is ready. Esc twice stops a task.
 echo The brain keeps running in its own window; close that window to stop it.
 echo.
 
-:ask
-set "TASK="
-set /p "TASK=What should Freefall do? "
-if not defined TASK goto ask
-rem Delayed expansion keeps & | < > ^ in the task as text; quotes are dropped
-rem so the task stays one argument.
-setlocal EnableDelayedExpansion
-set "TASK=!TASK:"=!"
-"!CLIENT!" --text "!TASK!"
-endlocal
-echo.
-goto ask
+if not exist "%PYTHON%" goto no_python
+"%PYTHON%" -I -B -m freefall.windows_prompt "%CLIENT%"
+exit /b %errorlevel%
+
+:cli
+if not exist "%PYTHON%" goto no_python
+"%PYTHON%" -I -B -m freefall.cli %*
+exit /b %errorlevel%
+
+:no_python
+echo Freefall cannot start: the bundled Python is missing: "%PYTHON%" 1>&2
+exit /b 1

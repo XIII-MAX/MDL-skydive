@@ -54,6 +54,7 @@ def good() -> dict:
             f("fBinBrain", "cBinBrain", "ijkl.cmd|freefall-brain.cmd"),
             f("fExe", "cExe", "mnop.exe|freefall-windows.exe"),
             f("fPy", "cPy", "python.exe"),
+            f("fBinCli", "cBinBrain", "freefall.cmd"),
         ],
         "Shortcut": [
             {
@@ -115,6 +116,7 @@ def test_the_v020_package_fails_on_every_missing_piece():
         # The brain launcher in the top folder only: not found by name on PATH.
         (lambda t: t["File"].pop(3), "no bin\\freefall-brain.cmd"),
         (lambda t: t["File"].pop(5), "brain\\python\\python.exe"),
+        (lambda t: t["File"].pop(6), "no bin\\freefall.cmd"),
         (lambda t: t["Component"][0].update(Directory_=BIN), "no freefall.cmd"),
         (lambda t: t["Shortcut"][0].update(Target="[INSTALLFOLDER]freefall-brain.cmd"), "no Start menu entry"),
         (lambda t: t["Shortcut"][0].update(Directory_="DesktopFolder"), "no Start menu entry"),
@@ -319,8 +321,7 @@ def test_ci_and_release_check_the_tables_before_installing():
 
 def test_the_build_links_the_c_runtime_in_and_checks_the_client():
     script = (ROOT / "clients/windows/packaging/build-msi.ps1").read_text(encoding="utf-8")
-    flags = re.search(r'\$env:RUSTFLAGS = "([^"]*)"', script).group(1)
-    assert "-C target-feature=+crt-static" in flags
+    assert '"-C", "target-feature=+crt-static"' in script
     copied = script.index('-Destination (Join-Path $Stage "bin")')
     check = script.index('check_msi.py") imports (Join-Path $Stage "bin\\freefall-windows.exe")')
     assert copied < check < script.index("4/4 MSI")
